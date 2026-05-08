@@ -1,0 +1,32 @@
+notes_dir: ./notes
+state_db: ./index_state.db
+
+embedding:
+  provider: xfyun
+  model: spark-embedding
+  base_url: https://emb-cn-huabei-1.xf-yun.com/
+  dimensions: 2560
+  batch_size: 10
+  max_retries: 5
+
+llm:
+  provider: dashscope
+  model: qwen-plus
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  temperature: 0.2
+
+qdrant:
+  url: http://192.168.1.12:6333
+  collection: notes
+  hnsw:
+    m: 16
+    ef_construct: 128
+
+splitter:
+  chunk_size: 700
+  chunk_overlap: 100
+  headers: ["#", "##", "###"]
+
+retriever:
+  top_k: 20
+  rerank_top_n: 5

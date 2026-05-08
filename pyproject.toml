@@ -1,0 +1,31 @@
+[project]
+name = "rag-notes"
+version = "0.1.0"
+description = "Markdown RAG for local notes"
+readme = "design.md"
+requires-python = ">=3.10"
+dependencies = [
+  "langchain>=0.2.16",
+  "langchain-text-splitters>=0.2.2",
+  "langchain-openai>=0.1.22",
+  "langchain-community>=0.2.16",
+  "qdrant-client>=1.10.1",
+  "fastapi>=0.112.1",
+  "uvicorn>=0.30.6",
+  "typer>=0.12.4",
+  "python-dotenv>=1.0.1",
+  "pyyaml>=6.0.2",
+]
+
+[project.scripts]
+rag = "src.cli:app"
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src"]
+
+[tool.setuptools.package-dir]
+"src" = "src"

@@ -1,0 +1,15 @@
+README.md
+design.md
+pyproject.toml
+rag_notes.egg-info/PKG-INFO
+rag_notes.egg-info/SOURCES.txt
+rag_notes.egg-info/dependency_links.txt
+rag_notes.egg-info/entry_points.txt
+rag_notes.egg-info/requires.txt
+rag_notes.egg-info/top_level.txt
+src/__init__.py
+src/cli.py
+src/config.py
+src/types.py
+src/watcher.py
+tests/test_scanner.py

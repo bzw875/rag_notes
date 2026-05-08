@@ -1,0 +1,9 @@
+langchain>=0.2.16
+langchain-openai>=0.1.22
+langchain-community>=0.2.16
+qdrant-client>=1.10.1
+fastapi>=0.112.1
+uvicorn>=0.30.6
+typer>=0.12.4
+python-dotenv>=1.0.1
+pyyaml>=6.0.2

@@ -1,0 +1,296 @@
+Metadata-Version: 2.4
+Name: rag-notes
+Version: 0.1.0
+Summary: Markdown RAG for local notes
+Requires-Python: >=3.10
+Description-Content-Type: text/markdown
+Requires-Dist: langchain>=0.2.16
+Requires-Dist: langchain-openai>=0.1.22
+Requires-Dist: langchain-community>=0.2.16
+Requires-Dist: qdrant-client>=1.10.1
+Requires-Dist: fastapi>=0.112.1
+Requires-Dist: uvicorn>=0.30.6
+Requires-Dist: typer>=0.12.4
+Requires-Dist: python-dotenv>=1.0.1
+Requires-Dist: pyyaml>=6.0.2
+
+# Markdown 笔记 RAG 系统设计方案
+
+> 技术栈：**LangChain + Qdrant + 阿里云百炼 (DashScope) Embedding**
+> 目标：对本地 Markdown 笔记目录构建一个增量、可引用、结构感知的 RAG 检索系统。
+
+---
+
+## 1. 整体架构
+
+```mermaid
+flowchart LR
+    A[Markdown 笔记文件夹] --> B[文件扫描器<br/>增量检测 sha256]
+    B --> C[Markdown 解析<br/>+ 结构化分块]
+    C --> D[百炼 Embedding<br/>text-embedding-v3]
+    D --> E[(Qdrant<br/>向量库)]
+
+    F[用户提问] --> G[Query 改写 / 多查询]
+    G --> H[向量检索 +<br/>元数据过滤]
+    E --> H
+    H --> I[Reranker<br/>bge-reranker-v2-m3]
+    I --> J[LLM 生成 + 引用]
+    J --> K[答案 + 来源]
+```
+
+系统分两条主链路：
+
+- **离线索引（Indexing Pipeline）**：扫描 → 切分 → Embedding → 写入 Qdrant
+- **在线问答（Query Pipeline）**：检索 → 过滤 → 重排 → LLM 生成
+
+---
+
+## 2. 离线索引流程
+
+### 2.1 文件扫描与增量检测
+
+- 递归遍历笔记根目录，匹配 `*.md` / `*.mdx`
+- 为每个文件计算 `sha256(content)`，与本地 SQLite 元数据库（`index_state.db`）对比：
+  - **新增**：切分 → 嵌入 → 入库
+  - **修改**：按 `doc_id` 删除旧向量 → 写入新 chunks
+  - **删除**：按 `doc_id` 清除 Qdrant 中所有相关 points
+- 这一层独立于 LangChain，避免每次全量重建。
+
+### 2.2 Markdown 结构感知分块
+
+笔记天然有层级结构，纯按字符切分会丢失语义，采用两段式：
+
+1. **第一阶段：按标题切分**
+   `MarkdownHeaderTextSplitter` 按 `#/##/###` 切分，并把标题路径作为元数据保留：
+
+   ```
+   metadata: { h1: "RAG 学习", h2: "向量数据库", h3: "Qdrant" }
+   ```
+
+2. **第二阶段：长块再切**
+   对每个 section 用 `RecursiveCharacterTextSplitter`（`chunk_size≈500~800` tokens, `overlap≈80~120`），并保护代码块、表格不被截断。
+
+每个 chunk 的最终 payload：
+
+| 字段 | 说明 |
+|---|---|
+| `doc_id` | 文件相对路径的稳定 hash |
+| `chunk_id` | `doc_id#index` |
+| `path` | 相对路径，用于展示与跳转 |
+| `title` | 文件标题（首个 H1，否则文件名） |
+| `headings` | 该 chunk 所属的标题层级数组 |
+| `tags` | front-matter 里的 tags（若有） |
+| `mtime` | 文件修改时间（Unix） |
+| `content` | 原文片段 |
+| `content_for_embedding` | `headings + content` 拼接，提升召回 |
+
+### 2.3 Embedding：阿里云百炼
+
+使用百炼的 **OpenAI 兼容模式**，通过 `langchain_openai.OpenAIEmbeddings` 直接接入，无需自己写 HTTP。
+
+| 项 | 值 |
+|---|---|
+| Base URL | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| 推荐模型 | `text-embedding-v3`（默认 1024 维，中英文兼顾，性价比高） |
+| 备选 | `text-embedding-v4`（最新，质量更好） |
+| 维度 | 1024（与 Qdrant collection 严格对齐） |
+| 批量 | 单次请求 ≤ 25 条文本，单条 ≤ 8192 tokens |
+| 鉴权 | 环境变量 `DASHSCOPE_API_KEY`（**不要硬编码到代码或文档**） |
+
+参考代码：
+
+```python
+import os
+from langchain_openai import OpenAIEmbeddings
+
+embeddings = OpenAIEmbeddings(
+    model="text-embedding-v3",
+    api_key=os.environ["DASHSCOPE_API_KEY"],
+    base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+    dimensions=1024,
+    chunk_size=25,  # 百炼单次请求上限
+)
+```
+
+> 索引阶段是 IO 密集，注意做 **限速 + 失败重试 + 指数退避**，避免触发百炼的 QPS 限流。
+
+### 2.4 Qdrant Collection 设计
+
+```python
+from qdrant_client.http.models import (
+    VectorParams, Distance, HnswConfigDiff, PayloadSchemaType,
+)
+
+client.create_collection(
+    collection_name="notes",
+    vectors_config=VectorParams(size=1024, distance=Distance.COSINE),
+    hnsw_config=HnswConfigDiff(m=16, ef_construct=128),
+)
+
+client.create_payload_index("notes", "doc_id", schema=PayloadSchemaType.KEYWORD)
+client.create_payload_index("notes", "tags",   schema=PayloadSchemaType.KEYWORD)
+client.create_payload_index("notes", "mtime",  schema=PayloadSchemaType.INTEGER)
+```
+
+- 给 `doc_id` / `tags` / `mtime` 建 payload index，支持精确过滤和范围过滤
+- 后续若要做 hybrid search，可启用 Qdrant 的 sparse vectors（BM42 / SPLADE）
+
+---
+
+## 3. 在线问答流程
+
+### 3.1 检索策略
+
+1. **Query 预处理**：可选用 LLM 把口语化问题改写成 1~3 个检索 query（Multi-Query）
+2. **向量检索**：`top_k = 20`
+3. **元数据过滤**：支持 `tags=["xxx"]`、`path` 前缀、`mtime` 时间范围
+4. **Reranker（强烈推荐）**：用 `bge-reranker-v2-m3` 本地 rerank，把 top 20 精排成 top 5
+5. **Parent Document 扩展**（可选）：检索小 chunk，返回时拼回同 section 的相邻 chunk，避免上下文断裂
+
+### 3.2 生成
+
+Prompt 模板要点：
+
+- **强制要求引用来源** `[path#heading]`
+- 明确告知"如果检索内容不足以回答，请直接说明不知道"
+- 把 chunk 的 `headings` 一起喂给 LLM，帮助理解上下文
+
+返回结构：
+
+```json
+{
+  "answer": "……",
+  "citations": [
+    {"path": "ai/rag.md", "heading": "RAG 流程", "snippet": "……"}
+  ]
+}
+```
+
+LLM 也可以走百炼（OpenAI 兼容模式）：
+
+```python
+from langchain_openai import ChatOpenAI
+
+llm = ChatOpenAI(
+    model="qwen-plus",  # 或 qwen-max / qwen-turbo
+    api_key=os.environ["DASHSCOPE_API_KEY"],
+    base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+    temperature=0.2,
+)
+```
+
+---
+
+## 4. 项目结构
+
+```
+rag_notes/
+├── prd.md
+├── design.md
+├── pyproject.toml
+├── .env.example                # DASHSCOPE_API_KEY=xxx, QDRANT_URL=...
+├── config.yaml                 # 模型/路径/Qdrant 配置（不含密钥）
+├── src/
+│   ├── ingest/
+│   │   ├── scanner.py          # 文件扫描 + 增量检测 (sqlite)
+│   │   ├── loader.py           # markdown 加载 + front-matter
+│   │   ├── splitter.py         # 两段式 chunking
+│   │   └── pipeline.py         # 编排：扫描→切分→嵌入→入库
+│   ├── embeddings/
+│   │   └── dashscope.py        # 百炼 embedding 封装（限速/重试）
+│   ├── store/
+│   │   └── qdrant_store.py     # Qdrant 封装（CRUD + filter）
+│   ├── retrieve/
+│   │   ├── retriever.py        # 多查询 + 过滤 + rerank
+│   │   └── reranker.py
+│   ├── chain/
+│   │   └── qa_chain.py         # LangChain LCEL: retrieve | prompt | llm
+│   ├── api/
+│   │   └── server.py           # FastAPI: /ask /reindex /health
+│   ├── cli.py                  # `rag index` / `rag ask "..."`
+│   └── watcher.py              # 可选：watchdog 监听文件变更，自动增量索引
+└── tests/
+```
+
+### `config.yaml` 示例
+
+```yaml
+notes_dir: ./notes
+
+embedding:
+  provider: dashscope
+  model: text-embedding-v3
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  dimensions: 1024
+  batch_size: 25
+  max_retries: 5
+
+llm:
+  provider: dashscope
+  model: qwen-plus
+  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  temperature: 0.2
+
+qdrant:
+  url: http://localhost:6333
+  collection: notes
+  hnsw:
+    m: 16
+    ef_construct: 128
+
+splitter:
+  chunk_size: 700
+  chunk_overlap: 100
+  headers: ["#", "##", "###"]
+
+retriever:
+  top_k: 20
+  rerank_top_n: 5
+  reranker_model: BAAI/bge-reranker-v2-m3
+```
+
+### 密钥管理
+
+- 用 `.env` + `python-dotenv` 加载，`.env` 加入 `.gitignore`
+- 仓库里只提交 `.env.example`：
+
+  ```
+  DASHSCOPE_API_KEY=sk-xxxxxxxxxxxx
+  QDRANT_URL=http://localhost:6333
+  ```
+
+---
+
+## 5. 关键技术选型对比
+
+| 决策点 | 推荐 | 备选 | 取舍说明 |
+|---|---|---|---|
+| Embedding | 百炼 `text-embedding-v3` | bge-m3 本地 / OpenAI v3-small | 百炼性价比高、中文友好；想完全离线再换 bge-m3 |
+| 分块 | Markdown 标题 + 递归字符 | 固定窗口 | 保留 heading 语义，召回更准 |
+| 检索 | 向量 + payload filter + rerank | 纯向量 | 加 reranker 后 top1 命中率显著提高 |
+| Hybrid | 后续接 sparse | BM25 外挂 | 专有名词多时再开 |
+| LLM | `qwen-plus`（百炼） | `qwen-max` / `gpt-4o-mini` | 同一套 key，简化部署 |
+| 增量索引 | sha256 + sqlite | 全量重建 | 大量笔记下省 90% 时间 |
+
+---
+
+## 6. 演进路线
+
+- **MVP（1~2 天）**
+  扫描 → MarkdownHeaderTextSplitter → 百炼 embedding → Qdrant → LangChain LCEL 问答 CLI，跑通基础链路
+- **V1（再 1~2 天）**
+  增量索引 + Reranker + front-matter tags 过滤 + FastAPI 接口
+- **V2**
+  watchdog 自动重建 + Multi-Query + Parent Document + Hybrid Search + Streamlit/Next.js Web UI
+- **V3**
+  多知识库、引用跳转回 Obsidian/VSCode、对话记忆、评测集（answer relevance / faithfulness）
+
+---
+
+## 7. 风险与注意事项
+
+- **API Key 安全**：百炼 key 只放环境变量，避免泄漏；建议给该 key 做用量预警
+- **限流**：百炼 embedding 有 QPS 限制，索引阶段并发要可配置（推荐 `concurrency=4~8`）
+- **维度一致性**：升级模型（v3 → v4）会改变维度，必须重建 collection
+- **大文件**：单个 markdown 超过 ~100KB 时建议先按 H2 拆文件再处理，避免单次 batch 过大
+- **隐私**：笔记会被发送到百炼侧做 embedding；若有强隐私要求，切换到本地 bge-m3
