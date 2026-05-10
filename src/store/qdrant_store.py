@@ -27,9 +27,40 @@ class NotesQdrantStore:
         self.hnsw_m = hnsw_m
         self.hnsw_ef_construct = hnsw_ef_construct
 
-    def ensure_collection(self) -> None:
-        cols = [c.name for c in self.client.get_collections().collections]
-        if self.collection not in cols:
+    @staticmethod
+    def _vectors_config_single_size(cfg) -> int | None:
+        if cfg is None:
+            return None
+        size = getattr(cfg, "size", None)
+        if size is not None:
+            return int(size)
+        if isinstance(cfg, dict):
+            sizes = {getattr(v, "size", None) for v in cfg.values()}
+            sizes.discard(None)
+            if len(sizes) == 1:
+                return int(next(iter(sizes)))
+        return None
+
+    def ensure_collection(self) -> bool:
+        """Create collection when missing.
+
+        When the remote collection dimension does not match ``vector_size``, the
+        collection is deleted and recreated. Return True so callers invalidate
+        local sqlite index state and force re-embedding."""
+
+        invalidate_state = False
+        names = {c.name for c in self.client.get_collections().collections}
+        exists = self.collection in names
+
+        if exists:
+            params = self.client.get_collection(self.collection).config.params
+            actual = self._vectors_config_single_size(params.vectors)
+            if actual is not None and actual != self.vector_size:
+                self.client.delete_collection(collection_name=self.collection)
+                invalidate_state = True
+                exists = False
+
+        if not exists:
             self.client.create_collection(
                 collection_name=self.collection,
                 vectors_config=VectorParams(size=self.vector_size, distance=Distance.COSINE),
@@ -38,6 +69,8 @@ class NotesQdrantStore:
             self.client.create_payload_index(self.collection, "doc_id", field_schema=PayloadSchemaType.KEYWORD)
             self.client.create_payload_index(self.collection, "tags", field_schema=PayloadSchemaType.KEYWORD)
             self.client.create_payload_index(self.collection, "mtime", field_schema=PayloadSchemaType.INTEGER)
+
+        return invalidate_state
 
     def delete_by_doc_id(self, doc_id: str) -> None:
         self.client.delete(
@@ -77,6 +110,15 @@ class NotesQdrantStore:
                 )
             )
         filt = Filter(must=must) if must else None
+        if hasattr(self.client, "query_points"):
+            resp = self.client.query_points(
+                collection_name=self.collection,
+                query=query_vector,
+                query_filter=filt,
+                limit=top_k,
+                with_payload=True,
+            )
+            return resp.points
         return self.client.search(
             collection_name=self.collection,
             query_vector=query_vector,

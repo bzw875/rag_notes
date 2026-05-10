@@ -24,7 +24,8 @@ def run_index(config: dict) -> dict:
         hnsw_m=qdrant_cfg.get("hnsw", {}).get("m", 16),
         hnsw_ef_construct=qdrant_cfg.get("hnsw", {}).get("ef_construct", 128),
     )
-    store.ensure_collection()
+    if store.ensure_collection():
+        state.clear_all()
 
     changes, deleted = scan_notes(notes_dir, state)
     for rel_path, doc_id in deleted:

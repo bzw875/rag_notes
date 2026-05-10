@@ -57,6 +57,10 @@ class IndexState:
         self.conn.execute("DELETE FROM files WHERE rel_path = ?", (rel_path,))
         self.conn.commit()
 
+    def clear_all(self) -> None:
+        self.conn.execute("DELETE FROM files")
+        self.conn.commit()
+
 
 def file_sha256(path: Path) -> str:
     h = hashlib.sha256()

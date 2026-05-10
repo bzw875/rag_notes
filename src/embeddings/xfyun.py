@@ -121,8 +121,9 @@ class XFYunEmbeddings(Embeddings):
             f'api_key="{self.api_key}", algorithm="hmac-sha256", '
             f'headers="host date request-line", signature="{signature}"'
         )
-        authorization = base64.b64encode(authorization_origin.encode("utf-8")).decode("utf-8")
-        return {"Host": host, "Date": date, "Authorization": authorization}
+        # For HTTP header auth, Authorization must be plain text.
+        # (Only URL-param auth variants use base64(authorization_origin).)
+        return {"host": host, "date": date, "authorization": authorization_origin}
 
     def _decode_embedding(self, encoded: str) -> list[float]:
         raw = base64.b64decode(encoded)
