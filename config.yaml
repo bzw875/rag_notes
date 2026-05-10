@@ -10,13 +10,14 @@ embedding:
   max_retries: 5
 
 llm:
-  provider: dashscope
-  model: qwen-plus
-  base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+  provider: anthropic
+  model: MiniMax-M2.5
+  base_url: https://api.minimaxi.com/anthropic
   temperature: 0.2
+  max_tokens: 4096
 
 qdrant:
-  url: http://192.168.1.12:6333
+  url: http://192.168.1.22:6333
   collection: notes
   hnsw:
     m: 16

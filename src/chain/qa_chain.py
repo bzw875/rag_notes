@@ -2,22 +2,33 @@ from __future__ import annotations
 
 import os
 
-from langchain_openai import ChatOpenAI
+from langchain_anthropic import ChatAnthropic
+from langchain_core.language_models.chat_models import BaseChatModel
 
 
-def build_llm(config: dict) -> ChatOpenAI:
-    api_key = os.environ.get("DASHSCOPE_API_KEY")
-    if not api_key:
-        raise RuntimeError("DASHSCOPE_API_KEY is not set")
-    return ChatOpenAI(
-        model=config["model"],
-        api_key=api_key,
-        base_url=config["base_url"],
-        temperature=config.get("temperature", 0.2),
+def build_llm(config: dict) -> BaseChatModel:
+    api_key = os.environ.get("ANTHROPIC_AUTH_TOKEN") or os.environ.get(
+        "ANTHROPIC_API_KEY"
     )
+    if not api_key:
+        raise RuntimeError(
+            "Set ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY for the LLM"
+        )
+    base_url = os.environ.get("ANTHROPIC_BASE_URL") or config.get("base_url")
+    model = os.environ.get("ANTHROPIC_MODEL") or config["model"]
+    max_tokens = config.get("max_tokens", 4096)
+    kwargs: dict = {
+        "model": model,
+        "anthropic_api_key": api_key,
+        "temperature": config.get("temperature", 0.2),
+        "max_tokens": max_tokens,
+    }
+    if base_url:
+        kwargs["anthropic_api_url"] = base_url.rstrip("/")
+    return ChatAnthropic(**kwargs)
 
 
-def answer_with_citations(llm: ChatOpenAI, query: str, docs: list[dict]) -> dict:
+def answer_with_citations(llm: BaseChatModel, query: str, docs: list[dict]) -> dict:
     context_parts = []
     citations = []
     for d in docs:
