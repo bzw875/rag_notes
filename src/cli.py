@@ -15,9 +15,16 @@ app = typer.Typer(no_args_is_help=True)
 
 
 @app.command("index")
-def index_cmd(config: str = "config.yaml"):
+def index_cmd(
+    config: str = "config.yaml",
+    reset_state: bool = typer.Option(
+        False,
+        "--reset-state",
+        help="Clear local index_state.db before indexing; use when Qdrant is empty but sqlite still thinks files are indexed.",
+    ),
+):
     cfg = load_config(config)
-    result = run_index(cfg)
+    result = run_index(cfg, reset_state=reset_state)
     typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
 
 

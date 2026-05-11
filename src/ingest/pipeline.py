@@ -9,9 +9,11 @@ from src.ingest.splitter import split_markdown_to_chunks
 from src.store.qdrant_store import NotesQdrantStore
 
 
-def run_index(config: dict) -> dict:
+def run_index(config: dict, *, reset_state: bool = False) -> dict:
     notes_dir = Path(config["notes_dir"])
     state = IndexState(config.get("state_db", "index_state.db"))
+    if reset_state:
+        state.clear_all()
 
     embedding_cfg = config["embedding"]
     qdrant_cfg = config["qdrant"]

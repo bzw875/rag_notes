@@ -2,12 +2,10 @@ notes_dir: ./notes
 state_db: ./index_state.db
 
 embedding:
-  provider: xfyun
-  model: spark-embedding
-  base_url: https://emb-cn-huabei-1.xf-yun.com/
-  dimensions: 2560
-  batch_size: 10
-  max_retries: 5
+  provider: ollama
+  model: nomic-embed-text
+  base_url: http://localhost:11434
+  dimensions: 768
 
 llm:
   provider: anthropic

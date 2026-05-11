@@ -23,6 +23,7 @@ logs/
 
 # Test & coverage
 coverage/
+__pycache__/
 .nyc_output/
 
 # OS & editors
