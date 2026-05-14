@@ -151,3 +151,10 @@ uvicorn src.api.server:app --reload
 - 不要把 API Key 硬编码进代码
 - `.env` 应加入 `.gitignore`
 - 生产环境建议为 API Key 配置用量告警
+
+
+# 终端 1：后端
+uvicorn src.api.server:app --reload --host 127.0.0.1 --port 8000
+
+# 终端 2：前端
+cd web && npm install && npm run dev

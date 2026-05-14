@@ -9,6 +9,7 @@ node_modules/
 # Build & TypeScript
 notes/
 build/
+web/dist/
 *.tsbuildinfo
 
 # Logs & runtime
