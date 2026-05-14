@@ -1,35 +1,51 @@
-# Dependencies
-node_modules/
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+*.egg
+dist/
+build/
+.venv/
+venv/
 
-# Environment & secrets
+# --- Node (monorepo-friendly) ---
+**/node_modules/
+
+# --- Environment & secrets ---
 .env
 .env.*
 !.env.example
 
-# Build & TypeScript
-notes/
-build/
+# --- Frontend build ---
 web/dist/
 *.tsbuildinfo
 
-# Logs & runtime
+# --- Local / runtime data ---
+# Optional vault at repo root (configure `notes_dir` in config.yaml for other paths)
+/notes/
 logs/
 *.log
 
-# SQLite / local data (see src/config/database.ts)
+# SQLite (e.g. `state_db` in config.yaml, local index state)
 *.db
 *.db-journal
 *.db-wal
 *.db-shm
 
-# Test & coverage
+# --- Tests & coverage ---
 coverage/
-__pycache__/
 .nyc_output/
+.pytest_cache/
+.coverage
+htmlcov/
 
-# OS & editors
+# --- Tools / local IDE agent settings ---
+.claude/settings.local.json
+
+# --- OS & editors ---
 .DS_Store
-Thumbs.db
 .idea/
 *.swp
 *.swo
